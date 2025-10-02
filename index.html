@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Calculadora Financeira — Single File</title>
+<meta name="description" content="Controle de despesas e receitas em um único arquivo HTML, offline-ready." />
+<style>
+  /* --- Reset / base --- */
+  :root{
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --muted: #374151;
+    --accent: #0f62fe;
+    --success: #16a34a;
+    --danger: #ef4444;
+    --glass: rgba(255,255,255,0.6);
+    --radius: 12px;
+    --shadow: 0 6px 18px rgba(2,6,23,0.08);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color-scheme: light;
+  }
+  [data-theme="dark"]{
+    --bg: #071026;
+    --card: #0b1220;
+    --muted: #cbd5e1;
+    --accent: #60a5fa;
+    --success: #34d399;
+    --danger: #fb7185;
+    --glass: rgba(12,18,30,0.6);
+    --shadow: 0 6px 22px rgba(0,0,0,0.6);
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg), #e6eefb 60%);padding:20px;}
+  .app{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:320px 1fr;gap:18px;align-items:start}
+  header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+  .brand{display:flex;gap:12px;align-items:center}
+  .logo{width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,var(--accent), #7c3aed);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;box-shadow:var(--shadow)}
+  h1{font-size:18px;margin:0;color:var(--muted)}
+  .controls{display:flex;gap:8px;align-items:center}
+  .card{background:var(--card);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);color:var(--muted)}
+  /* left column */
+  .left{display:flex;flex-direction:column;gap:12px}
+  label{font-size:13px;margin-bottom:6px;display:block;color:var(--muted)}
+  input[type="text"], input[type="number"], input[type="date"], select, textarea{
+    width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);background:transparent;color:var(--muted);outline:none;font-size:14px;
+  }
+  .row{display:flex;gap:8px}
+  .row .col{flex:1}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:0;background:linear-gradient(180deg,var(--accent), #2563eb);color:white;cursor:pointer}
+  .btn.ghost{background:transparent;border:1px solid rgba(15,23,42,0.06);color:var(--muted)}
+  /* transaction list */
+  .transactions{max-height:420px;overflow:auto;padding:6px;display:flex;flex-direction:column;gap:8px}
+  .trow{display:flex;align-items:center;justify-content:space-between;padding:8px;border-radius:10px;border:1px dashed rgba(15,23,42,0.04)}
+  .muted{color:var(--muted);font-size:13px}
+  .amount{font-weight:700}
+  .amount.negative{color:var(--danger)}
+  .amount.positive{color:var(--success)}
+  /* right column */
+  .right{display:flex;flex-direction:column;gap:12px}
+  .summary{display:flex;gap:12px;align-items:center}
+  .summary .tile{flex:1;padding:12px;border-radius:10px;background:linear-gradient(180deg,var(--glass), transparent);text-align:center}
+  .large{font-size:22px;font-weight:700}
+  canvas{width:100%!important;height:220px!important;border-radius:8px;background:transparent}
+  footer{grid-column:1/-1;margin-top:8px;text-align:center;color:var(--muted);font-size:13px}
+  .small{font-size:12px;color:var(--muted)}
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  /* responsive */
+  @media (max-width:920px){
+    .app{grid-template-columns:1fr; padding-bottom:40px}
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">CF</div>
+      <div>
+        <h1>Calculadora Financeira</h1>
+        <div class="small">Controle de receitas & despesas — single-file, offline</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn ghost" id="toggleTheme">Tema</button>
+      <div class="actions">
+        <button class="btn ghost" id="exportJson">Exportar JSON</button>
+        <button class="btn ghost" id="exportCsv">Exportar CSV</button>
+        <button class="btn ghost" id="importBtn">Importar</button>
+        <input id="importFile" type="file" accept=".json,.csv" style="display:none">
+      </div>
+    </div>
+  </header>
+
+  <!-- Left column: form + transactions -->
+  <div class="left">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Adicionar transação</strong>
+        <small class="muted">Dados salvos localmente</small>
+      </div>
+
+      <form id="txForm" autocomplete="off">
+        <div style="display:flex;gap:8px">
+          <div style="flex:1">
+            <label>Descrição</label>
+            <input id="desc" type="text" placeholder="Ex: Salário, Mercado, Café" required>
+          </div>
+          <div style="width:120px">
+            <label>Data</label>
+            <input id="date" type="date" required>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:8px">
+          <div class="col">
+            <label>Valor (use negativo para despesa)</label>
+            <input id="amount" type="number" step="0.01" placeholder="Ex: 1500 ou -45.30" required>
+          </div>
+          <div style="width:130px">
+            <label>Categoria</label>
+            <select id="category">
+              <option value="outros">Outros</option>
+              <option value="salario">Salário</option>
+              <option value="alimentacao">Alimentação</option>
+              <option value="transporte">Transporte</option>
+              <option value="lazer">Lazer</option>
+              <option value="saude">Saúde</option>
+              <option value="moradia">Moradia</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn" type="submit">Adicionar</button>
+          <button type="button" class="btn ghost" id="clearAll">Limpar tudo</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Transações</strong>
+        <div class="small muted" id="countTx">0 itens</div>
+      </div>
+      <div class="transactions" id="transactions"></div>
+    </div>
+
+    <div class="card small">
+      <strong>Dicas rápidas</strong>
+      <ul>
+        <li>Use valores negativos para despesas.</li>
+        <li>Exporte o backup regularmente.</li>
+        <li>Hospede o arquivo em GitHub Pages para ficar online.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Right column: resumo + gráfico -->
+  <div class="right">
+    <div class="card summary">
+      <div class="tile">
+        <div class="muted">Saldo</div>
+        <div id="balance" class="large">R$ 0,00</div>
+      </div>
+      <div class="tile">
+        <div class="muted">Receitas (mês)</div>
+        <div id="income" class="large">R$ 0,00</div>
+      </div>
+      <div class="tile">
+        <div class="muted">Despesas (mês)</div>
+        <div id="expense" class="large">R$ 0,00</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Resumo mensal (últimos 12 meses)</strong>
+        <select id="selectYear" style="width:140px">
+          <!-- populated by JS -->
+        </select>
+      </div>
+      <canvas id="chart" width="800" height="220"></canvas>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Filtro / Busca</strong>
+        <div class="small muted">Pesquisar por descrição ou categoria</div>
+      </div>
+      <input id="query" type="text" placeholder="Pesquisar...">
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn ghost" id="filterBtn">Aplicar</button>
+        <button class="btn ghost" id="resetFilter">Limpar</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="small muted">
+    Criado localmente — dados no navegador • Salve backups exportando JSON/CSV • Offline-ready (Service Worker)
+  </footer>
+</div>
+
+<script>
+/* ============================
+   Calculadora Financeira — JS
+   Single-file, offline-capable
+   ============================ */
+
+(function(){
+  // Utils
+  const $ = sel => document.querySelector(sel);
+  const qs = sel => Array.from(document.querySelectorAll(sel));
+  const fmt = n => {
+    const sign = n < 0 ? "-" : "";
+    const v = Math.abs(Number(n) || 0).toFixed(2).split(".");
+    return sign + "R$ " + v[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + v[1];
+  };
+  const todayISO = () => {
+    const d = new Date();
+    return d.toISOString().slice(0,10);
+  };
+
+  // State & Storage
+  const STORAGE_KEY = "cf_transactions_v1";
+  let transactions = []; // {id,desc,amount,date,category}
+
+  // Elements
+  const txForm = $("#txForm");
+  const descInput = $("#desc");
+  const dateInput = $("#date");
+  const amountInput = $("#amount");
+  const categoryInput = $("#category");
+  const txList = $("#transactions");
+  const balanceEl = $("#balance");
+  const incomeEl = $("#income");
+  const expenseEl = $("#expense");
+  const countTx = $("#countTx");
+  const chartCanvas = $("#chart");
+  const queryInput = $("#query");
+  const filterBtn = $("#filterBtn");
+  const resetFilter = $("#resetFilter");
+  const exportJsonBtn = $("#exportJson");
+  const exportCsvBtn = $("#exportCsv");
+  const importBtn = $("#importBtn");
+  const importFile = $("#importFile");
+  const clearAllBtn = $("#clearAll");
+  const toggleTheme = $("#toggleTheme");
+  const selectYear = $("#selectYear");
+
+  // Initialization
+  function load(){
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw){
+      try { transactions = JSON.parse(raw) } catch(e){ transactions=[] }
+    } else {
+      // seed example (only if empty)
+      transactions = [
+        {id: genId(), desc: "Salário", amount: 4500.00, date: todayISO(), category: "salario"},
+        {id: genId(), desc: "Mercado", amount: -320.50, date: todayISO(), category: "alimentacao"},
+        {id: genId(), desc: "Transporte", amount: -120.00, date: todayISO(), category: "transporte"},
+      ];
+      save();
+    }
+    dateInput.value = todayISO();
+    render();
+    populateYears();
+    drawChart();
+  }
+
+  function save(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
+  }
+
+  function genId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8) }
+
+  // CRUD
+  txForm.addEventListener("submit", e=>{
+    e.preventDefault();
+    const desc = descInput.value.trim();
+    const date = dateInput.value;
+    const amount = parseFloat(amountInput.value);
+    const category = categoryInput.value || "outros";
+
+    if(!desc || !date || isNaN(amount)) return alert("Preencha todos os campos corretamente.");
+
+    const tx = {id: genId(), desc, date, amount: Math.round(amount*100)/100, category};
+    transactions.push(tx);
+    save();
+    txForm.reset();
+    dateInput.value = todayISO();
+    render();
+    drawChart();
+  });
+
+  function removeTx(id){
+    if(!confirm("Remover esta transação?")) return;
+    transactions = transactions.filter(t=>t.id !== id);
+    save();
+    render();
+    drawChart();
+  }
+
+  clearAllBtn.addEventListener("click", ()=>{
+    if(!confirm("Limpar todas as transações? Isso apagará os dados locais.")) return;
+    transactions = [];
+    save();
+    render();
+    drawChart();
+  });
+
+  // Render transactions (with optional filter)
+  function render(filter){
+    const q = (filter || queryInput.value || "").trim().toLowerCase();
+    let list = transactions.slice().sort((a,b)=> new Date(b.date) - new Date(a.date));
+    if(q) list = list.filter(t=> t.desc.toLowerCase().includes(q) || t.category.toLowerCase().includes(q));
+
+    txList.innerHTML = "";
+    list.forEach(t=>{
+      const el = document.createElement("div");
+      el.className = "trow";
+      el.innerHTML = `
+        <div>
+          <div style="font-weight:600">${escapeHtml(t.desc)}</div>
+          <div class="muted" style="font-size:13px">${t.date} • ${escapeHtml(t.category)}</div>
+        </div>
+        <div style="text-align:right">
+          <div class="amount ${t.amount<0?'negative':'positive'}">${fmt(t.amount)}</div>
+          <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+            <button class="btn ghost" data-id="${t.id}" data-action="edit">Editar</button>
+            <button class="btn ghost" data-id="${t.id}" data-action="del">Remover</button>
+          </div>
+        </div>
+      `;
+      txList.appendChild(el);
+    });
+
+    // attach listeners
+    txList.querySelectorAll("button").forEach(btn=>{
+      btn.addEventListener("click", e=>{
+        const id = btn.getAttribute("data-id");
+        const action = btn.getAttribute("data-action");
+        if(action === "del") removeTx(id);
+        if(action === "edit") openEdit(id);
+      });
+    });
+
+    // summary totals
+    const total = transactions.reduce((s,t)=> s + t.amount, 0);
+    const now = new Date();
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastDay = new Date(now.getFullYear(), now.getMonth()+1, 0);
+    const monthTx = transactions.filter(t=>{
+      const d = new Date(t.date);
+      return d >= firstDay && d <= lastDay;
+    });
+    const income = monthTx.filter(t=>t.amount > 0).reduce((s,t)=> s + t.amount, 0);
+    const expense = monthTx.filter(t=>t.amount < 0).reduce((s,t)=> s + Math.abs(t.amount), 0);
+
+    balanceEl.textContent = fmt(total);
+    incomeEl.textContent = fmt(income);
+    expenseEl.textContent = fmt(expense);
+    countTx.textContent = `${transactions.length} itens`;
+  }
+
+  // Edit transaction (simple inline dialog via prompt)
+  function openEdit(id){
+    const tx = transactions.find(t=>t.id===id);
+    if(!tx) return;
+    const nd = prompt("Editar descrição:", tx.desc);
+    if(nd === null) return;
+    const na = prompt("Editar valor (use negativo para despesa):", tx.amount);
+    if(na === null) return;
+    const ndt = prompt("Editar data (YYYY-MM-DD):", tx.date);
+    if(ndt === null) return;
+    const cat = prompt("Categoria:", tx.category) || tx.category;
+
+    tx.desc = nd.trim();
+    tx.amount = Math.round(parseFloat(na) * 100) / 100;
+    tx.date = ndt;
+    tx.category = cat;
+    save();
+    render();
+    drawChart();
+  }
+
+  // Filters
+  filterBtn.addEventListener("click", ()=> render());
+  resetFilter.addEventListener("click", ()=> { queryInput.value=""; render(); });
+
+  // Export JSON & CSV
+  exportJsonBtn.addEventListener("click", ()=>{
+    const dataStr = JSON.stringify({ exportedAt: new Date().toISOString(), transactions }, null, 2);
+    downloadBlob(dataStr, "calculadora_financeira_backup.json", "application/json");
+  });
+
+  exportCsvBtn.addEventListener("click", ()=>{
+    const header = ["id","desc","amount","date","category"];
+    const rows = transactions.map(t => header.map(k => `"${String(t[k] ?? "").replace(/"/g,'""')}"`).join(","));
+    const csv = [header.join(",")].concat(rows).join("\n");
+    downloadBlob(csv, "calculadora_financeira_backup.csv", "text/csv");
+  });
+
+  function downloadBlob(text, filename, mime){
+    const blob = new Blob([text], {type: mime});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 5000);
+  }
+
+  // Import
+  importBtn.addEventListener("click", ()=> importFile.click());
+  importFile.addEventListener("change", async (e)=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    const text = await f.text();
+    if(f.name.endsWith(".json")){
+      try{
+        const parsed = JSON.parse(text);
+        if(Array.isArray(parsed.transactions)) {
+          // merge with existing
+          transactions = transactions.concat(parsed.transactions.map(t=> ({...t, id: t.id || genId()})));
+        } else if(Array.isArray(parsed)){
+          transactions = transactions.concat(parsed.map(t=> ({...t, id: t.id || genId()})));
+        } else {
+          alert("Formato JSON não reconhecido.");
+          return;
+        }
+        save(); render(); drawChart();
+        alert("Importação realizada.");
+      }catch(err){ alert("Erro ao importar JSON: " + err.message) }
+    } else if(f.name.endsWith(".csv")){
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      const header = lines.shift().split(",");
+      const parsed = lines.map(l=>{
+        const parts = l.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(s=> s.replace(/^"|"$/g,"").replace(/""/g,'"'));
+        const obj = {};
+        header.forEach((h,i)=> obj[h.trim()] = parts[i] ?? "");
+        return { id: genId(), desc: obj.desc || obj.description || "", amount: parseFloat((obj.amount||0)), date: obj.date || todayISO(), category: obj.category || "outros" };
+      });
+      transactions = transactions.concat(parsed);
+      save(); render(); drawChart();
+      alert("CSV importado.");
+    } else {
+      alert("Formato não suportado. Use JSON ou CSV.");
+    }
+    importFile.value = "";
+  });
+
+  // Chart (canvas) — simple monthly stacked bars: income vs expense
+  function drawChart(){
+    const ctx = chartCanvas.getContext("2d");
+    const w = chartCanvas.width = chartCanvas.clientWidth * devicePixelRatio;
+    const h = chartCanvas.height = 220 * devicePixelRatio;
+    ctx.clearRect(0,0,w,h);
+
+    // Prepare last 12 months labels
+    const months = [];
+    const now = new Date();
+    for(let i=11;i>=0;i--){
+      const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+      months.push({label: d.toLocaleString('pt-BR', {month:'short', year:'2-digit'}), year: d.getFullYear(), month: d.getMonth()});
+    }
+
+    // compute sums per month
+    const income = new Array(12).fill(0);
+    const expense = new Array(12).fill(0);
+    transactions.forEach(t=>{
+      const d = new Date(t.date);
+      for(let i=0;i<months.length;i++){
+        if(d.getFullYear() === months[i].year && d.getMonth() === months[i].month){
+          if(t.amount >= 0) income[i] += t.amount;
+          else expense[i] += Math.abs(t.amount);
+        }
+      }
+    });
+
+    // scaling
+    const maxVal = Math.max(...income.concat(expense), 100);
+    const pad = 20 * devicePixelRatio;
+    const chartW = w - pad*2;
+    const chartH = h - pad*2;
+    const barW = chartW / (months.length * 1.6);
+
+    // axes
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--muted') || '#374151';
+    ctx.font = `${12 * devicePixelRatio}px Inter, Arial`;
+    ctx.textAlign = "center";
+
+    // draw bars
+    for(let i=0;i<months.length;i++){
+      const x = pad + i * (barW*1.6) + barW/2;
+      // income
+      const ih = (income[i]/maxVal) * chartH;
+      const eh = (expense[i]/maxVal) * chartH;
+      // expense (bottom)
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--danger') || '#ef4444';
+      ctx.fillRect(x, pad + chartH - eh, barW, eh);
+      // income (stacked above)
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--success') || '#16a34a';
+      ctx.fillRect(x, pad + chartH - eh - ih, barW, ih);
+
+      // month label
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--muted') || '#374151';
+      ctx.fillText(months[i].label.replace('.', ''), x + barW/2, pad + chartH + 16 * devicePixelRatio);
+    }
+
+    // legend
+    ctx.textAlign = "left";
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--muted') || '#374151';
+    ctx.fillText("Despesas", pad, pad - 6 * devicePixelRatio);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--danger') || '#ef4444';
+    ctx.fillRect(pad + 60, pad - 14 * devicePixelRatio, 12 * devicePixelRatio, 8 * devicePixelRatio);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--muted') || '#374151';
+    ctx.fillText("Receitas", pad + 120, pad - 6 * devicePixelRatio);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--success') || '#16a34a';
+    ctx.fillRect(pad + 180, pad - 14 * devicePixelRatio, 12 * devicePixelRatio, 8 * devicePixelRatio);
+  }
+
+  // Helpers
+  function escapeHtml(s){ return String(s).replace(/[&<>"]/g, c=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])) }
+  function populateYears(){
+    const years = new Set(transactions.map(t=> new Date(t.date).getFullYear()));
+    const arr = Array.from(years).sort((a,b)=> b-a);
+    selectYear.innerHTML = "";
+    const now = new Date().getFullYear();
+    if(arr.length===0) arr.push(now);
+    arr.forEach(y=>{
+      const opt = document.createElement("option");
+      opt.value = y; opt.textContent = y;
+      selectYear.appendChild(opt);
+    });
+  }
+
+  // Theme toggle (persist)
+  const THEME_KEY = "cf_theme_v1";
+  function getTheme(){ return localStorage.getItem(THEME_KEY) || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') }
+  function applyTheme(t){
+    if(t === 'dark') document.documentElement.setAttribute('data-theme','dark');
+    else document.documentElement.removeAttribute('data-theme');
+    localStorage.setItem(THEME_KEY, t);
+  }
+  toggleTheme.addEventListener("click", ()=>{
+    const cur = getTheme() === 'dark' ? 'light' : 'dark';
+    applyTheme(cur);
+  });
+
+  // Import small helper to merge if user pastes raw JSON
+  window.addEventListener("paste", e=>{
+    const txt = (e.clipboardData || window.clipboardData).getData('text');
+    if(!txt) return;
+    try{
+      const parsed = JSON.parse(txt);
+      if(Array.isArray(parsed) || parsed.transactions){
+        if(!confirm("Detectei JSON na área de transferência. Deseja importar?")) return;
+        if(parsed.transactions) transactions = transactions.concat(parsed.transactions.map(t=> ({...t, id: t.id || genId()})));
+        else transactions = transactions.concat(parsed.map(t=> ({...t, id: t.id || genId()})));
+        save(); render(); drawChart();
+        alert("Importado via clipboard.");
+      }
+    }catch(err){}
+  });
+
+  // Utility: handle window resize for chart
+  let resizeTimer;
+  window.addEventListener("resize", ()=> {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(()=> drawChart(), 200);
+  });
+
+  // Service Worker registration via blob (inline) to make file offline-capable
+  function registerSW(){
+    if(!('serviceWorker' in navigator)) return;
+    const swCode = `
+      const CACHE = 'cf-singlefile-v1';
+      self.addEventListener('install', e=>{
+        self.skipWaiting();
+      });
+      self.addEventListener('activate', e=>{
+        e.waitUntil(self.clients.claim());
+      });
+      self.addEventListener('fetch', e=>{
+        // only cache GETs
+        if(e.request.method !== 'GET') return;
+        e.respondWith(
+          caches.open(CACHE).then(cache =>
+            cache.match(e.request).then(resp => resp || fetch(e.request).then(r=>{
+              // cache same-origin assets
+              try { if(e.request.url.startsWith(self.location.origin)) cache.put(e.request, r.clone()); } catch(err){}
+              return r;
+            }))
+          ).catch(()=> fetch(e.request))
+        );
+      });
+    `;
+    const blob = new Blob([swCode], {type: 'application/javascript'});
+    const swUrl = URL.createObjectURL(blob);
+    navigator.serviceWorker.register(swUrl).catch(()=>{ /* ignore */ });
+  }
+
+  // small helpers: CSV to JSON not needed here
+
+  // init
+  applyTheme(getTheme());
+  load();
+  registerSW();
+
+  // expose for debugging
+  window.cf = { transactions, render, save, drawChart };
+
+})();
+</script>
+</body>
+</html>
